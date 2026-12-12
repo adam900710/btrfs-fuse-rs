@@ -58,6 +58,12 @@ impl Fs {
         let sb_bytenr = super_offset(0);
         let (first, superblock) = open_device(device, sb_bytenr)?;
         check_compatibility(&superblock)?;
+        if superblock.log_root.get() != 0 {
+            eprintln!(
+                "warning: the log tree is not empty, it is not replayed and recently \
+                 fsynced data may be missing"
+            );
+        }
 
         let devices = vec![first];
 

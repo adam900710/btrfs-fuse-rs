@@ -135,11 +135,33 @@ fn check_sb_members(sb: &SuperBlock) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// Incompat features that are refused, with the name used in the error message.
+const UNSUPPORTED_INCOMPAT: [(u64, &str); 5] = [
+    (incompat::ZONED, "zoned devices"),
+    (incompat::EXTENT_TREE_V2, "extent tree v2"),
+    (incompat::REMAP_TREE, "remap tree"),
+    (incompat::ENCRYPT, "encryption"),
+    (incompat::RAID_STRIPE_TREE, "raid stripe tree"),
+];
+
 /// Features that this implementation can not deal with, as an error.
 pub fn check_compatibility(sb: &SuperBlock) -> Result<()> {
     if sb.flags.get() & super_flag::CHANGING_FSID != 0 {
         return Err(Error::Incompatible(
             "filesystem UUID change in progress".to_string(),
+        ));
+    }
+
+    for (flag, name) in UNSUPPORTED_INCOMPAT {
+        if sb.incompat_flags.get() & flag != 0 {
+            return Err(Error::Incompatible(format!("{name} not supported")));
+        }
+    }
+
+    // Only a single device is used for now.
+    if sb.num_devices.get() > 1 {
+        return Err(Error::Incompatible(
+            "multi-device filesystems not supported".to_string(),
         ));
     }
 
@@ -155,10 +177,6 @@ pub fn check_compatibility(sb: &SuperBlock) -> Result<()> {
         | incompat::NO_HOLES
         | incompat::METADATA_UUID
         | incompat::RAID1C34
-        | incompat::ZONED
-        | incompat::EXTENT_TREE_V2
-        | incompat::RAID_STRIPE_TREE
-        | incompat::ENCRYPT
         | incompat::SIMPLE_QUOTA;
     let unknown = sb.incompat_flags.get() & !known;
     if unknown != 0 {
