@@ -21,6 +21,7 @@ pub mod btrfs_tree;
 pub mod consts;
 pub mod csum;
 pub mod hash;
+pub mod items;
 
 pub use btrfs_tree::*;
 pub use zerocopy::little_endian::{U16 as Le16, U32 as Le32, U64 as Le64};
