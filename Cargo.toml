@@ -1,0 +1,22 @@
+[package]
+name = "btrfs-fuse-rs"
+description = "Read-only btrfs FUSE server in Rust"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-2.0-only"
+publish = false
+
+[lib]
+name = "btrfs_fuse"
+path = "src/lib.rs"
+
+[[bin]]
+name = "btrfs-fuse"
+path = "src/main.rs"
+
+[dependencies]
+zerocopy = { version = "0.8", features = ["derive"] }
+crc32c = "0.6"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+sha2 = "0.10"
+blake2 = "0.10"
