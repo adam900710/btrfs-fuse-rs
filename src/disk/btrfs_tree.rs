@@ -512,6 +512,24 @@ pub struct FileExtentItem {
 }
 const _: () = assert!(size_of::<FileExtentItem>() == 53);
 
+/// Start of a `btrfs_file_extent_item` up to and including `type`.
+///
+/// An inline extent is only this header followed by its data
+/// (`BTRFS_FILE_EXTENT_INLINE_DATA_START`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned,
+)]
+#[repr(C)]
+pub struct FileExtentHeader {
+    pub generation: Le64,
+    pub ram_bytes: Le64,
+    pub compression: u8,
+    pub encryption: u8,
+    pub other_encoding: Le16,
+    pub r#type: u8,
+}
+const _: () = assert!(size_of::<FileExtentHeader>() == 21);
+
 /// `btrfs_csum_item`, the first byte of a checksum array.
 #[derive(
     Debug, Clone, Copy, PartialEq, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned,
@@ -706,6 +724,10 @@ impl From<&Key> for DiskKey {
 /// Size of a root item without the fields from `generation_v2` on
 /// (`btrfs_legacy_root_item_size()`).
 pub const LEGACY_ROOT_ITEM_SIZE: usize = core::mem::offset_of!(RootItem, generation_v2);
+
+/// Offset where inline data starts in a `btrfs_file_extent_item`
+/// (`BTRFS_FILE_EXTENT_INLINE_DATA_START`).
+pub const FILE_EXTENT_INLINE_DATA_START: usize = size_of::<FileExtentHeader>();
 
 /// The level of a qgroup id (`btrfs_qgroup_level()`).
 pub const fn qgroup_level(qgroupid: u64) -> u16 {

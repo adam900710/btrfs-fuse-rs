@@ -2,9 +2,11 @@
 
 mod common;
 
-use btrfs_fuse::disk::consts::objectid;
+use btrfs_fuse::disk::consts::{compress_type, file_extent_type, objectid};
 use btrfs_fuse::disk::hash::name_hash;
-use btrfs_fuse::disk::items::{dir_entries, inode_extrefs, inode_item, inode_refs};
+use btrfs_fuse::disk::items::{
+    dir_entries, file_extent, inode_extrefs, inode_item, inode_refs, FileExtent,
+};
 use btrfs_fuse::disk::{Key, KeyType};
 use btrfs_fuse::fs::search::{next_item, path_item, search_slot};
 use btrfs_fuse::fs::{find_root, Fs};
@@ -16,8 +18,17 @@ fn validate_items_in_fs_tree() -> TestResult {
     let images = common::load_images()?;
     let mut failures = Vec::new();
     let mut image_counts = Vec::new();
+    let mut extent_counts = Vec::new();
 
     for image in &images {
+        let Some(stem) = image.file_stem().and_then(|s| s.to_str()) else {
+            failures.push(format!(
+                "{}: missing or non-utf8 file stem",
+                image.display()
+            ));
+            continue;
+        };
+
         let fs = match Fs::open(image) {
             Ok(fs) => fs,
             Err(e) => {
@@ -56,6 +67,10 @@ fn validate_items_in_fs_tree() -> TestResult {
         let mut dir_item_count: usize = 0;
         let mut dir_index_count: usize = 0;
         let mut xattr_count: usize = 0;
+        let mut inline_count: usize = 0;
+        let mut regular_count: usize = 0;
+        let mut prealloc_count: usize = 0;
+        let mut compressed_count: usize = 0;
 
         loop {
             let item_opt = match path_item(&path) {
@@ -232,6 +247,112 @@ fn validate_items_in_fs_tree() -> TestResult {
                         }
                     }
                 }
+                KeyType::EXTENT_DATA => match file_extent(data) {
+                    Ok(extent) => {
+                        let extent_type: u8;
+                        let compression: u8;
+                        let encryption: u8;
+                        let ram_bytes: u64;
+
+                        match extent {
+                            FileExtent::Inline { header, .. } => {
+                                extent_type = header.r#type;
+                                compression = header.compression;
+                                encryption = header.encryption;
+                                ram_bytes = header.ram_bytes.get();
+                            }
+                            FileExtent::Extent(item) => {
+                                extent_type = item.r#type;
+                                compression = item.compression;
+                                encryption = item.encryption;
+                                ram_bytes = item.ram_bytes.get();
+                            }
+                        }
+
+                        if extent_type == file_extent_type::INLINE {
+                            inline_count += 1;
+                        } else if extent_type == file_extent_type::REG {
+                            regular_count += 1;
+                        } else if extent_type == file_extent_type::PREALLOC {
+                            prealloc_count += 1;
+                        }
+
+                        if compression != compress_type::NONE {
+                            compressed_count += 1;
+                        }
+
+                        if let FileExtent::Inline { data, .. } = extent {
+                            if compression == compress_type::NONE
+                                && (data.len() as u64) != ram_bytes
+                            {
+                                failures.push(format!(
+                                    "{}: ({:#x}, {:#x}, {:#x}): inline data len {} != \
+                                     ram_bytes {ram_bytes}",
+                                    image.display(),
+                                    key.objectid,
+                                    key.r#type.0,
+                                    key.offset,
+                                    data.len(),
+                                ));
+                            }
+                        }
+
+                        if encryption != 0 {
+                            failures.push(format!(
+                                "{}: ({:#x}, {:#x}, {:#x}): non-zero encryption {encryption}",
+                                image.display(),
+                                key.objectid,
+                                key.r#type.0,
+                                key.offset,
+                            ));
+                        }
+
+                        if compression >= compress_type::LAST {
+                            failures.push(format!(
+                                "{}: ({:#x}, {:#x}, {:#x}): compression {compression} >= LAST",
+                                image.display(),
+                                key.objectid,
+                                key.r#type.0,
+                                key.offset,
+                            ));
+                        } else {
+                            let compression_valid = match stem {
+                                "zlib" => {
+                                    compression == compress_type::NONE
+                                        || compression == compress_type::ZLIB
+                                }
+                                "lzo" => {
+                                    compression == compress_type::NONE
+                                        || compression == compress_type::LZO
+                                }
+                                "zstd" => {
+                                    compression == compress_type::NONE
+                                        || compression == compress_type::ZSTD
+                                }
+                                _ => compression == compress_type::NONE,
+                            };
+                            if !compression_valid {
+                                failures.push(format!(
+                                    "{}: ({:#x}, {:#x}, {:#x}): unexpected compression \
+                                     {compression} for stem '{stem}'",
+                                    image.display(),
+                                    key.objectid,
+                                    key.r#type.0,
+                                    key.offset,
+                                ));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        failures.push(format!(
+                            "{}: ({:#x}, {:#x}, {:#x}): EXTENT_DATA parse error: {e:?}",
+                            image.display(),
+                            key.objectid,
+                            key.r#type.0,
+                            key.offset,
+                        ));
+                    }
+                },
                 _ => {}
             }
 
@@ -251,6 +372,14 @@ fn validate_items_in_fs_tree() -> TestResult {
             dir_item_count,
             dir_index_count,
             xattr_count,
+        ));
+        extent_counts.push((
+            image.display().to_string(),
+            stem.to_string(),
+            inline_count,
+            regular_count,
+            prealloc_count,
+            compressed_count,
         ));
     }
 
@@ -277,6 +406,23 @@ fn validate_items_in_fs_tree() -> TestResult {
             *xattrs >= 3,
             "{name}: expected >= 3 XATTR_ITEM entries, found {xattrs}"
         );
+    }
+
+    for (name, stem, inlines, regulars, _preallocs, compressed) in &extent_counts {
+        assert!(
+            *inlines >= 1,
+            "{name}: expected >= 1 inline extent, found {inlines}"
+        );
+        assert!(
+            *regulars >= 1,
+            "{name}: expected >= 1 regular extent, found {regulars}"
+        );
+        if stem == "zlib" || stem == "lzo" || stem == "zstd" {
+            assert!(
+                *compressed >= 1,
+                "{name}: expected >= 1 compressed extent for {stem}, found {compressed}"
+            );
+        }
     }
 
     Ok(())

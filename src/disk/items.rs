@@ -4,7 +4,10 @@ use std::fmt;
 
 use zerocopy::FromBytes;
 
-use crate::disk::btrfs_tree::{DirItem, InodeExtref, InodeItem, InodeRef};
+use crate::disk::btrfs_tree::{
+    DirItem, FileExtentHeader, FileExtentItem, InodeExtref, InodeItem, InodeRef,
+};
+use crate::disk::consts::file_extent_type;
 
 /// Why the bytes of an item can not be viewed.
 ///
@@ -173,4 +176,36 @@ impl<'a> Iterator for InodeExtrefs<'a> {
 /// Iterate over the extended inode references in item data.
 pub fn inode_extrefs(data: &[u8]) -> InodeExtrefs<'_> {
     InodeExtrefs { rest: data }
+}
+
+/// A borrowed view of a file extent item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FileExtent<'a> {
+    /// An inline extent: the header, and the data that follows it.
+    Inline {
+        header: &'a FileExtentHeader,
+        data: &'a [u8],
+    },
+    /// Any other type of extent (regular, prealloc, and unknown types):
+    /// the whole item.
+    Extent(&'a FileExtentItem),
+}
+
+/// Parse a [`FileExtent`] view from raw item data.
+///
+/// For an inline extent, only the header and its trailing data are viewed.
+/// Other extent types must be at least `size_of::<FileExtentItem>()` bytes.
+/// Whether the extent type is known, sizes and alignment match, or trailing
+/// bytes follow a non-inline extent is for the tree-checker.
+pub fn file_extent(data: &[u8]) -> Result<FileExtent<'_>, ItemError> {
+    let Ok((header, rest)) = FileExtentHeader::ref_from_prefix(data) else {
+        return Err(ItemError::TooShort);
+    };
+    if header.r#type == file_extent_type::INLINE {
+        return Ok(FileExtent::Inline { header, data: rest });
+    }
+    let Ok((item, _)) = FileExtentItem::ref_from_prefix(data) else {
+        return Err(ItemError::TooShort);
+    };
+    Ok(FileExtent::Extent(item))
 }
