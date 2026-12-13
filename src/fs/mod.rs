@@ -8,6 +8,7 @@ pub mod root;
 pub mod search;
 pub mod superblock;
 pub mod tree_block;
+pub mod tree_checker;
 pub mod volumes;
 
 pub use error::{Error, Result};

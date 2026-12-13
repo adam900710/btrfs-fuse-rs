@@ -78,6 +78,9 @@ fn check_tree_block(fs: &Fs, buf: &[u8], bytenr: u64, check: &Check) -> Result<(
             )));
         }
     }
+    if let Err(msg) = crate::fs::tree_checker::check_block(fs, buf) {
+        return Err(bad_block(bytenr, msg));
+    }
     Ok(())
 }
 
